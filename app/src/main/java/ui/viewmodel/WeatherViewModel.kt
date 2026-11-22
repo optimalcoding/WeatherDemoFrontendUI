@@ -20,20 +20,30 @@ class WeatherViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
+    // Matches Purdue Airport (KLAF) & NWS IND Grid (29, 96)
+    private var currentLat: Double = 40.41
+    private var currentLon: Double = -86.95
 
     init {
-        // Default coordinates: West Lafayette, IN (40.43, -86.93)
-        fetchWeather(40.43, -86.93)
+        refresh()
+    }
+
+    fun refresh() {
+        fetchWeather(currentLat, currentLon)
     }
 
     fun fetchWeather(lat: Double, lon: Double) {
+        currentLat = lat
+        currentLon = lon
         viewModelScope.launch {
             _uiState.value = WeatherUiState.Loading
             try {
                 val response = apiService.getWeather(lat, lon)
                 _uiState.value = WeatherUiState.Success(response)
             } catch (e: Exception) {
-                _uiState.value = WeatherUiState.Error(e.localizedMessage ?: "Failed to connect to backend")
+                _uiState.value = WeatherUiState.Error(
+                    e.localizedMessage ?: "Failed to connect to backend"
+                )
             }
         }
     }
