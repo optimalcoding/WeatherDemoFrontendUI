@@ -130,8 +130,8 @@ fun BentoGridScreen(
                     modifier = Modifier.weight(1f)
                 )
                 BentoMetricTile(
-                    label = "Cloud Base (LCL)",
-                    value = "${weather.current.cloudBaseMeters.roundToInt()} m",
+                    label = "Wind Direction",
+                    value = weather.current.windDirection,
                     modifier = Modifier.weight(1f)
                 )
             }

@@ -20,8 +20,10 @@ data class CurrentConditions(
     val dewPointF: Double,
     val relativeHumidity: Int,
     val windSpeedMph: Double,
-    val cloudBaseMeters: Double
+    val windDirection: String = "Calm",
+    val cloudBaseMeters: Double = 0.0
 )
+
 
 @Serializable
 data class HourlyPoint(

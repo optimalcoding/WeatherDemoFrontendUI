@@ -1,4 +1,4 @@
-package com.example.weatherdemom3eui.ui.viewmodel
+package ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,21 +20,17 @@ class WeatherViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
-    // Matches Purdue Airport (KLAF) & NWS IND Grid (29, 96)
-    private var currentLat: Double = 40.41
-    private var currentLon: Double = -86.95
 
-    init {
-        refresh()
-    }
+    private var hasFetchedInitial = false
 
-    fun refresh() {
-        fetchWeather(currentLat, currentLon)
+    fun loadInitialLocation(lat: Double, lon: Double) {
+        if (!hasFetchedInitial) {
+            hasFetchedInitial = true
+            fetchWeather(lat, lon)
+        }
     }
 
     fun fetchWeather(lat: Double, lon: Double) {
-        currentLat = lat
-        currentLon = lon
         viewModelScope.launch {
             _uiState.value = WeatherUiState.Loading
             try {
