@@ -1,10 +1,11 @@
 package com.example.weatherdemom3eui.ui.components
 
-import android.annotation.SuppressLint
-import android.graphics.Color as AndroidColor
-import android.webkit.WebSettings
-import android.webkit.WebView
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +27,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,16 +45,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.weatherdemom3eui.data.model.HourlyPoint
 import com.example.weatherdemom3eui.data.model.WeatherResponse
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -54,6 +66,13 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 @Composable
 fun BentoGridScreen(
@@ -73,10 +92,10 @@ fun BentoGridScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Clickable Active NWS Advisory Banner -> Opens Official NWS Forecast/Alert Page
+        // 1. Clickable Active NWS Advisory Banner -> Opens Direct NWS showsigwx.php Bulletin
         weather.activeAlertHeadline?.let { headline ->
-            val advisoryUrl =
-                "https://forecast.weather.gov/MapClick.php?lat=${weather.latitude}&lon=${weather.longitude}"
+            val advisoryUrl = weather.activeAlertUrl
+                ?: "https://forecast.weather.gov/MapClick.php?lat=${weather.latitude}&lon=${weather.longitude}"
 
             item {
                 Card(
@@ -115,7 +134,7 @@ fun BentoGridScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "ACTIVE NWS ADVISORY • TAP FOR DETAILS",
+                                    text = "ACTIVE NWS ADVISORY • TAP TO READ",
                                     color = Color(0xFF93000A),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -135,7 +154,7 @@ fun BentoGridScreen(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = "View ↗",
+                                text = "Bulletin ↗",
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -403,7 +422,7 @@ fun BentoGridScreen(
             }
         }
 
-        // 6. RainViewer Radar Preview + 1-Tap Full Map Opener
+        // 6. Native Compose RainViewer Radar Loop (Zero WebView!)
         item {
             val fullRadarUrl =
                 "https://www.rainviewer.com/map.html?loc=${weather.latitude},${weather.longitude},7"
@@ -427,7 +446,7 @@ fun BentoGridScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "RainViewer API • Low-bandwidth 4-frame loop",
+                                text = "RainViewer API • Native 4-frame loop",
                                 color = Color(0xFF9DB2CE),
                                 fontSize = 12.sp
                             )
@@ -452,7 +471,7 @@ fun BentoGridScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    RainViewerLitePreview(
+                    NativeRainViewerRadarBox(
                         lat = weather.latitude,
                         lon = weather.longitude,
                         host = weather.rainViewerHost,
@@ -460,7 +479,7 @@ fun BentoGridScreen(
                         onTapOpen = { uriHandler.openUri(fullRadarUrl) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(250.dp)
+                            .height(235.dp)
                             .clip(RoundedCornerShape(20.dp))
                     )
                 }
@@ -562,9 +581,13 @@ private fun HourlyForecastCapsule(pt: HourlyPoint) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+/**
+ * Pure Native Jetpack Compose Radar Renderer (no WebView!).
+ * Stitches dark CartoDB map tiles + RainViewer API PNG radar overlays on Dispatchers.IO
+ * and animates the resulting ImageBitmaps smoothly inside LazyColumn.
+ */
 @Composable
-private fun RainViewerLitePreview(
+private fun NativeRainViewerRadarBox(
     lat: Double,
     lon: Double,
     host: String,
@@ -572,152 +595,213 @@ private fun RainViewerLitePreview(
     onTapOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var radarBitmaps by remember(lat, lon, frames) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    var currentFrameIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(lat, lon, frames) {
+        radarBitmaps = buildRadarFrameBitmaps(lat, lon, host, frames)
+        currentFrameIdx = 0
+    }
+
+    LaunchedEffect(radarBitmaps.size) {
+        if (radarBitmaps.size > 1) {
+            while (true) {
+                delay(800L)
+                currentFrameIdx = (currentFrameIdx + 1) % radarBitmaps.size
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(Color(0xFF0D1526))
+            .clickable(onClick = onTapOpen),
+        contentAlignment = Alignment.Center
+    ) {
+        if (radarBitmaps.isEmpty()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    color = Color(0xFF5CA4FF),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Loading RainViewer radar tiles...",
+                    color = Color(0xFF9DB2CE),
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            val safeIdx = currentFrameIdx % radarBitmaps.size
+            Image(
+                bitmap = radarBitmaps[safeIdx],
+                contentDescription = "RainViewer Animated Radar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Center GPS dot overlay
+            Canvas(modifier = Modifier.size(18.dp)) {
+                drawCircle(color = Color(0x552B7FFF), radius = size.minDimension / 2f)
+                drawCircle(color = Color.White, radius = size.minDimension * 0.30f)
+                drawCircle(color = Color(0xFF2B7FFF), radius = size.minDimension * 0.21f)
+            }
+
+            // Frame counter badge
+            Surface(
+                color = Color(0xD90D1526),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "RainViewer • Frame ${safeIdx + 1}/${radarBitmaps.size} (Tap for full map)",
+                    color = Color(0xFF9EC5FF),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+private suspend fun buildRadarFrameBitmaps(
+    lat: Double,
+    lon: Double,
+    initialHost: String,
+    initialFrames: List<String>
+): List<ImageBitmap> = withContext(Dispatchers.IO) {
+    var activeHost = initialHost
+    var activeFrames = initialFrames.takeLast(4)
+
+    // Fallback direct fetch if backend wasn't reloaded yet
+    if (activeFrames.isEmpty()) {
+        try {
+            val conn = (URL("https://api.rainviewer.com/public/weather-maps.json")
+                .openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", "AtmosphereAndroid/1.0")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            if (conn.responseCode == 200) {
+                val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                val root = JSONObject(raw)
+                activeHost = root.optString("host", activeHost)
+                val past = root.optJSONObject("radar")?.optJSONArray("past")
+                if (past != null) {
+                    val list = mutableListOf<String>()
+                    val start = (past.length() - 4).coerceAtLeast(0)
+                    for (i in start until past.length()) {
+                        val p = past.optJSONObject(i)?.optString("path")
+                        if (!p.isNullOrBlank()) list.add(p)
+                    }
+                    activeFrames = list
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     val zoom = 6
     val n = 1 shl zoom
+    val safeLat = lat.coerceIn(-85.0, 85.0)
     val exactX = ((lon + 180.0) / 360.0) * n
-    val latRad = Math.toRadians(lat)
+    val latRad = Math.toRadians(safeLat)
     val exactY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n
 
     val centerTileX = floor(exactX).toInt()
     val centerTileY = floor(exactY).toInt()
-    val pinPixelX = ((1.0 + (exactX - centerTileX)) * 256.0).roundToInt()
-    val pinPixelY = ((1.0 + (exactY - centerTileY)) * 256.0).roundToInt()
+    val pinX = ((1.0 + (exactX - centerTileX)) * 256.0).roundToInt()
+    val pinY = ((1.0 + (exactY - centerTileY)) * 256.0).roundToInt()
 
-    val baseImgs = StringBuilder()
-    for (dy in -1..1) {
-        for (dx in -1..1) {
-            val tx = ((centerTileX + dx) % n + n) % n
-            val ty = (centerTileY + dy).coerceIn(0, n - 1)
-            val leftPx = (dx + 1) * 256
-            val topPx = (dy + 1) * 256
-            baseImgs.append(
-                "<img src=\"https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png\" " +
-                        "style=\"position:absolute;left:${leftPx}px;top:${topPx}px;width:256px;height:256px;\" />"
-            )
-        }
-    }
+    val baseCanvasBmp = Bitmap.createBitmap(768, 768, Bitmap.Config.ARGB_8888)
+    val baseCanvas = AndroidCanvas(baseCanvasBmp)
+    baseCanvas.drawColor(android.graphics.Color.parseColor("#0D1526"))
 
-    val frameDivs = StringBuilder()
-    frames.forEachIndexed { index, framePath ->
-        val initOpacity = if (index == frames.lastIndex) "0.82" else "0.0"
-        frameDivs.append(
-            "<div id=\"rv-$index\" style=\"position:absolute;inset:0;opacity:$initOpacity;transition:opacity 0.25s linear;\">"
-        )
-        for (dy in -1..1) {
-            for (dx in -1..1) {
-                val tx = ((centerTileX + dx) % n + n) % n
-                val ty = (centerTileY + dy).coerceIn(0, n - 1)
-                val leftPx = (dx + 1) * 256
-                val topPx = (dy + 1) * 256
-                frameDivs.append(
-                    "<img src=\"$host$framePath/256/$zoom/$tx/$ty/2/1_1.png\" " +
-                            "style=\"position:absolute;left:${leftPx}px;top:${topPx}px;width:256px;height:256px;\" />"
-                )
+    val offsets = listOf(-1, 0, 1)
+    coroutineScope {
+        val baseJobs = offsets.flatMap { dy ->
+            offsets.map { dx ->
+                async {
+                    val tx = ((centerTileX + dx) % n + n) % n
+                    val ty = (centerTileY + dy).coerceIn(0, n - 1)
+                    val bmp = fetchTileBitmap("https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png")
+                    Triple(dx, dy, bmp)
+                }
             }
         }
-        frameDivs.append("</div>")
+        baseJobs.awaitAll().forEach { (dx, dy, bmp) ->
+            if (bmp != null) {
+                baseCanvas.drawBitmap(bmp, ((dx + 1) * 256).toFloat(), ((dy + 1) * 256).toFloat(), null)
+            }
+        }
     }
 
-    val signature = "$lat,$lon,${frames.joinToString()}"
-    val frameCount = frames.size
+    val cropW = 480
+    val cropH = 270
+    val cropLeft = (pinX - cropW / 2).coerceIn(0, 768 - cropW)
+    val cropTop = (pinY - cropH / 2).coerceIn(0, 768 - cropH)
 
-    val html = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-            <meta name="referrer" content="no-referrer" />
-            <style>
-                * { box-sizing: border-box; margin: 0; padding: 0; }
-                html, body {
-                    width: 100vw; height: 100vh;
-                    overflow: hidden; background: #0D1526; position: relative;
-                }
-                #stage {
-                    position: absolute;
-                    width: 768px; height: 768px;
-                    left: calc(50vw - ${pinPixelX}px);
-                    top: calc(50vh - ${pinPixelY}px);
-                }
-                .pin {
-                    position: absolute;
-                    left: ${pinPixelX - 7}px;
-                    top: ${pinPixelY - 7}px;
-                    width: 14px; height: 14px;
-                    border-radius: 50%;
-                    background: #2B7FFF;
-                    border: 2.5px solid #FFFFFF;
-                    box-shadow: 0 0 10px rgba(43,127,255,0.95);
-                    z-index: 20;
-                }
-                .badge {
-                    position: absolute; bottom: 10px; left: 12px; z-index: 30;
-                    background: rgba(13, 21, 38, 0.88);
-                    color: #9EC5FF; padding: 5px 11px;
-                    border-radius: 999px; font: 600 11px sans-serif;
-                    border: 1px solid rgba(158, 197, 255, 0.22);
-                }
-            </style>
-        </head>
-        <body>
-            <div id="stage">
-                $baseImgs
-                $frameDivs
-                <div class="pin"></div>
-            </div>
-            <div id="badge" class="badge">RainViewer Live Radar • Tap for full map</div>
-            <script>
-                var count = $frameCount;
-                var idx = 0;
-                if (count > 0) {
-                    setInterval(function() {
-                        for (var i = 0; i < count; i++) {
-                            var el = document.getElementById('rv-' + i);
-                            if (el) el.style.opacity = (i === idx) ? '0.82' : '0.0';
-                        }
-                        var b = document.getElementById('badge');
-                        if (b) b.innerText = 'RainViewer • Frame ' + (idx + 1) + '/' + count + ' (Tap for full map)';
-                        idx = (idx + 1) % count;
-                    }, 850);
-                }
-            </script>
-        </body>
-        </html>
-    """.trimIndent()
+    if (activeFrames.isEmpty()) {
+        val cropped = Bitmap.createBitmap(baseCanvasBmp, cropLeft, cropTop, cropW, cropH)
+        return@withContext listOf(cropped.asImageBitmap())
+    }
 
-    Box(modifier = modifier) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    isVerticalScrollBarEnabled = false
-                    isHorizontalScrollBarEnabled = false
-                    setBackgroundColor(AndroidColor.parseColor("#0D1526"))
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.loadsImagesAutomatically = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+    val overlayPaint = AndroidPaint().apply { alpha = 215 }
+    val resultFrames = mutableListOf<ImageBitmap>()
+
+    for (framePath in activeFrames) {
+        val frameBmp = baseCanvasBmp.copy(Bitmap.Config.ARGB_8888, true)
+        val frameCanvas = AndroidCanvas(frameBmp)
+
+        coroutineScope {
+            val radarJobs = offsets.flatMap { dy ->
+                offsets.map { dx ->
+                    async {
+                        val tx = ((centerTileX + dx) % n + n) % n
+                        val ty = (centerTileY + dy).coerceIn(0, n - 1)
+                        val url = "$activeHost$framePath/256/$zoom/$tx/$ty/2/1_1.png"
+                        Triple(dx, dy, fetchTileBitmap(url))
+                    }
                 }
-            },
-            update = { webView ->
-                if (webView.tag != signature) {
-                    webView.tag = signature
-                    webView.loadDataWithBaseURL(
-                        "https://www.rainviewer.com/",
-                        html,
-                        "text/html",
-                        "UTF-8",
-                        null
+            }
+            radarJobs.awaitAll().forEach { (dx, dy, rBmp) ->
+                if (rBmp != null) {
+                    frameCanvas.drawBitmap(
+                        rBmp,
+                        ((dx + 1) * 256).toFloat(),
+                        ((dy + 1) * 256).toFloat(),
+                        overlayPaint
                     )
                 }
             }
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(onClick = onTapOpen)
-        )
+        }
+
+        val cropped = Bitmap.createBitmap(frameBmp, cropLeft, cropTop, cropW, cropH)
+        resultFrames.add(cropped.asImageBitmap())
+    }
+
+    resultFrames
+}
+
+private fun fetchTileBitmap(urlStr: String): Bitmap? {
+    return try {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            setRequestProperty("User-Agent", "AtmosphereAndroid/1.0")
+            connectTimeout = 5000
+            readTimeout = 5000
+            doInput = true
+        }
+        if (conn.responseCode == 200) {
+            conn.inputStream.use { BitmapFactory.decodeStream(it) }
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 

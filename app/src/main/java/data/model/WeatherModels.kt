@@ -15,6 +15,7 @@ data class WeatherResponse(
     val latestRadarPath: String? = null,
     val current: CurrentConditions,
     val activeAlertHeadline: String? = null,
+    val activeAlertUrl: String? = null,
     val hourlyMeteogram: List<HourlyPoint> = emptyList()
 )
 
