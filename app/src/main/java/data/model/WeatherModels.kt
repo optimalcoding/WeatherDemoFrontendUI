@@ -5,12 +5,16 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class WeatherResponse(
     val locationName: String,
+    val latitude: Double = 40.41,
+    val longitude: Double = -86.95,
     val cwa: String,
     val gridX: Int,
     val gridY: Int,
+    val rainViewerHost: String = "https://tilecache.rainviewer.com",
+    val rainViewerFrames: List<String> = emptyList(),
+    val latestRadarPath: String? = null,
     val current: CurrentConditions,
     val activeAlertHeadline: String? = null,
-    val latestRadarPath: String? = null,
     val hourlyMeteogram: List<HourlyPoint> = emptyList()
 )
 
@@ -21,9 +25,11 @@ data class CurrentConditions(
     val relativeHumidity: Int,
     val windSpeedMph: Double,
     val windDirection: String = "Calm",
+    val precipChancePercent: Int = 0,
+    val condition: String = "Partly Cloudy",
+    val isDaytime: Boolean = true,
     val cloudBaseMeters: Double = 0.0
 )
-
 
 @Serializable
 data class HourlyPoint(
@@ -34,5 +40,7 @@ data class HourlyPoint(
     val popPercent: Int,
     val windSpeedMph: Double,
     val windGustMph: Double? = null,
-    val hasThunder: Boolean = false
+    val hasThunder: Boolean = false,
+    val shortForecast: String = "",
+    val isDaytime: Boolean = true
 )

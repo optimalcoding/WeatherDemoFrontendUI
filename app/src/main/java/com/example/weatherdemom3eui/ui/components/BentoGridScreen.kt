@@ -1,6 +1,14 @@
 package com.example.weatherdemom3eui.ui.components
 
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,184 +17,451 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.weatherdemom3eui.data.model.HourlyPoint
 import com.example.weatherdemom3eui.data.model.WeatherResponse
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.tan
 
 @Composable
 fun BentoGridScreen(
     weather: WeatherResponse,
     modifier: Modifier = Modifier
 ) {
+    val uriHandler = LocalUriHandler.current
+    val pageBg = Color(0xFFEEF3FA)
+    val heroGradient = pickHeroGradient(weather.current.condition, weather.current.isDaytime)
+    val peakPopNext12h = weather.hourlyMeteogram.take(12).maxOfOrNull { it.popPercent }
+        ?: weather.current.precipChancePercent
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(vertical = 16.dp),
+            .background(pageBg),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Active NWS Alert Banner (only shown when an alert is active)
-        weather.activeAlertHeadline?.let { alert ->
+        // 1. Clickable Active NWS Advisory Banner -> Opens Official NWS Forecast/Alert Page
+        weather.activeAlertHeadline?.let { headline ->
+            val advisoryUrl =
+                "https://forecast.weather.gov/MapClick.php?lat=${weather.latitude}&lon=${weather.longitude}"
+
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "ACTIVE NWS ALERT",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = alert,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
-            }
-        }
-
-        // Hero Current Conditions Bento Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    Text(
-                        text = weather.locationName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = "NWS ${weather.cwa} Grid (${weather.gridX}, ${weather.gridY})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "${weather.current.temperatureF.roundToInt()}°F",
-                        style = MaterialTheme.typography.displayLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-        }
-
-        // 2x2 Surface Telemetry Bento Tiles
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                BentoMetricTile(
-                    label = "Dew Point",
-                    value = "${weather.current.dewPointF}°F",
-                    modifier = Modifier.weight(1f)
-                )
-                BentoMetricTile(
-                    label = "Humidity",
-                    value = "${weather.current.relativeHumidity}%",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                BentoMetricTile(
-                    label = "Surface Wind",
-                    value = "${weather.current.windSpeedMph} mph",
-                    modifier = Modifier.weight(1f)
-                )
-                BentoMetricTile(
-                    label = "Wind Direction",
-                    value = weather.current.windDirection,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // 48-Hour Meteogram Strip
-        if (weather.hourlyMeteogram.isNotEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFDAD6)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable { uriHandler.openUri(advisoryUrl) }
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "48-Hour Meteogram",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            items(weather.hourlyMeteogram) { point ->
-                                HourlyMeteogramChip(point)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFBA1A1A)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "!",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp
+                                )
                             }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "ACTIVE NWS ADVISORY • TAP FOR DETAILS",
+                                    color = Color(0xFF93000A),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp
+                                )
+                                Text(
+                                    text = headline,
+                                    color = Color(0xFF410002),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = Color(0xFFBA1A1A),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "View ↗",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Radar Telemetry Status Card
+        // 2. Google Weather-Style Sky Hero Card
         item {
             Card(
+                shape = RoundedCornerShape(32.dp),
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(heroGradient)
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val w = size.width
+                        val h = size.height
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.10f),
+                            radius = w * 0.34f,
+                            center = Offset(w * 0.86f, h * 0.18f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = w * 0.24f,
+                            center = Offset(w * 0.18f, h * 0.92f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.09f),
+                            radius = w * 0.28f,
+                            center = Offset(w * 0.46f, h * 0.98f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.07f),
+                            radius = w * 0.22f,
+                            center = Offset(w * 0.78f, h * 0.94f)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = weather.locationName,
+                                    color = Color.White,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "NWS ${weather.cwa} (${weather.gridX}, ${weather.gridY})",
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = weather.current.condition,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${weather.current.temperatureF.roundToInt()}°",
+                                color = Color.White,
+                                fontSize = 74.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            GoogleWeatherIcon(
+                                condition = weather.current.condition,
+                                isDaytime = weather.current.isDaytime,
+                                size = 86.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Dedicated Precipitation Chance Tile
+        item {
+            val currentPop = weather.current.precipChancePercent
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFD6E8FF)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GoogleWeatherIcon(
+                                condition = if (currentPop >= 30) "Rain" else "Partly Cloudy",
+                                isDaytime = true,
+                                size = 32.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Precipitation Chance",
+                                    color = Color(0xFF0A3966),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Next 12h peak: $peakPopNext12h%",
+                                    color = Color(0xFF2D5C8A),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$currentPop%",
+                            color = Color(0xFF062C52),
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFB3D2FA))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fraction = (currentPop / 100f).coerceIn(0.04f, 1f))
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1A6DF2))
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Distinctly Colored 2x2 Bento Metric Tiles
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ColoredBentoTile(
+                    label = "Dew Point",
+                    value = "${weather.current.dewPointF}°F",
+                    subtitle = dewPointComfortLabel(weather.current.dewPointF),
+                    bgColor = Color(0xFFD4F5E9),
+                    titleColor = Color(0xFF0B523E),
+                    valueColor = Color(0xFF05382A),
+                    modifier = Modifier.weight(1f)
                 )
+                ColoredBentoTile(
+                    label = "Humidity",
+                    value = "${weather.current.relativeHumidity}%",
+                    subtitle = if (weather.current.relativeHumidity >= 80) "High moisture" else "Relative air",
+                    bgColor = Color(0xFFD8F2FF),
+                    titleColor = Color(0xFF0D4A6B),
+                    valueColor = Color(0xFF063047),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ColoredBentoTile(
+                    label = "Surface Wind",
+                    value = "${weather.current.windSpeedMph} mph",
+                    subtitle = windStrengthLabel(weather.current.windSpeedMph),
+                    bgColor = Color(0xFFE6E0FF),
+                    titleColor = Color(0xFF382A7C),
+                    valueColor = Color(0xFF201657),
+                    modifier = Modifier.weight(1f)
+                )
+                ColoredBentoTile(
+                    label = "Wind Direction",
+                    value = weather.current.windDirection,
+                    subtitle = "Compass bearing",
+                    bgColor = Color(0xFFFFE8CC),
+                    titleColor = Color(0xFF6B4106),
+                    valueColor = Color(0xFF422700),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 5. 48-Hour Forecast
+        item {
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(vertical = 18.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "48-Hour Forecast",
+                            color = Color(0xFF1A2130),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sky • Temp • PoP%",
+                            color = Color(0xFF637085),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(weather.hourlyMeteogram) { pt ->
+                            HourlyForecastCapsule(pt)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. RainViewer Radar Preview + 1-Tap Full Map Opener
+        item {
+            val fullRadarUrl =
+                "https://www.rainviewer.com/map.html?loc=${weather.latitude},${weather.longitude},7"
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101929)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Radar Loop Frame",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = weather.latestRadarPath ?: "No radar frame available",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live Weather Radar",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "RainViewer API • Low-bandwidth 4-frame loop",
+                                color = Color(0xFF9DB2CE),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Surface(
+                            color = Color(0xFF2B7FFF),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { uriHandler.openUri(fullRadarUrl) }
+                        ) {
+                            Text(
+                                text = "Open Radar ↗",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    RainViewerLitePreview(
+                        lat = weather.latitude,
+                        lon = weather.longitude,
+                        host = weather.rainViewerHost,
+                        frames = weather.rainViewerFrames,
+                        onTapOpen = { uriHandler.openUri(fullRadarUrl) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(250.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
                 }
             }
@@ -195,71 +470,381 @@ fun BentoGridScreen(
 }
 
 @Composable
-private fun BentoMetricTile(
+private fun ColoredBentoTile(
     label: String,
     value: String,
+    subtitle: String,
+    bgColor: Color,
+    titleColor: Color,
+    valueColor: Color,
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = titleColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = valueColor,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = titleColor.copy(alpha = 0.78f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
             )
         }
     }
 }
 
 @Composable
-private fun HourlyMeteogramChip(point: HourlyPoint) {
-    Card(
-        modifier = Modifier.width(84.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+private fun HourlyForecastCapsule(pt: HourlyPoint) {
+    val pillBg = if (pt.popPercent >= 30) Color(0xFFEAF3FF) else Color(0xFFF4F6FA)
+
+    Column(
+        modifier = Modifier
+            .width(78.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(pillBg)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Text(
+            text = pt.hourLabel,
+            color = Color(0xFF4C586E),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        GoogleWeatherIcon(
+            condition = if (pt.hasThunder) "Thunderstorm" else pt.shortForecast,
+            isDaytime = pt.isDaytime,
+            size = 32.dp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "${pt.tempF.roundToInt()}°",
+            color = Color(0xFF141B29),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Surface(
+            color = if (pt.popPercent >= 50) Color(0xFF1A6DF2) else Color(0xFFD6E6FF),
+            shape = RoundedCornerShape(50)
         ) {
             Text(
-                text = point.hourLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "💧${pt.popPercent}%",
+                color = if (pt.popPercent >= 50) Color.White else Color(0xFF0D47A1),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "${point.tempF.roundToInt()}°",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (point.hasThunder) "⚡ ${point.popPercent}%" else "💧 ${point.popPercent}%",
-                style = MaterialTheme.typography.labelSmall
-            )
-            Text(
-                text = "${point.windSpeedMph.roundToInt()} mph",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "${pt.windSpeedMph.roundToInt()} mph",
+            color = Color(0xFF647187),
+            fontSize = 11.sp
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun RainViewerLitePreview(
+    lat: Double,
+    lon: Double,
+    host: String,
+    frames: List<String>,
+    onTapOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val zoom = 6
+    val n = 1 shl zoom
+    val exactX = ((lon + 180.0) / 360.0) * n
+    val latRad = Math.toRadians(lat)
+    val exactY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n
+
+    val centerTileX = floor(exactX).toInt()
+    val centerTileY = floor(exactY).toInt()
+    val pinPixelX = ((1.0 + (exactX - centerTileX)) * 256.0).roundToInt()
+    val pinPixelY = ((1.0 + (exactY - centerTileY)) * 256.0).roundToInt()
+
+    val baseImgs = StringBuilder()
+    for (dy in -1..1) {
+        for (dx in -1..1) {
+            val tx = ((centerTileX + dx) % n + n) % n
+            val ty = (centerTileY + dy).coerceIn(0, n - 1)
+            val leftPx = (dx + 1) * 256
+            val topPx = (dy + 1) * 256
+            baseImgs.append(
+                "<img src=\"https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png\" " +
+                        "style=\"position:absolute;left:${leftPx}px;top:${topPx}px;width:256px;height:256px;\" />"
             )
         }
     }
+
+    val frameDivs = StringBuilder()
+    frames.forEachIndexed { index, framePath ->
+        val initOpacity = if (index == frames.lastIndex) "0.82" else "0.0"
+        frameDivs.append(
+            "<div id=\"rv-$index\" style=\"position:absolute;inset:0;opacity:$initOpacity;transition:opacity 0.25s linear;\">"
+        )
+        for (dy in -1..1) {
+            for (dx in -1..1) {
+                val tx = ((centerTileX + dx) % n + n) % n
+                val ty = (centerTileY + dy).coerceIn(0, n - 1)
+                val leftPx = (dx + 1) * 256
+                val topPx = (dy + 1) * 256
+                frameDivs.append(
+                    "<img src=\"$host$framePath/256/$zoom/$tx/$ty/2/1_1.png\" " +
+                            "style=\"position:absolute;left:${leftPx}px;top:${topPx}px;width:256px;height:256px;\" />"
+                )
+            }
+        }
+        frameDivs.append("</div>")
+    }
+
+    val signature = "$lat,$lon,${frames.joinToString()}"
+    val frameCount = frames.size
+
+    val html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+            <meta name="referrer" content="no-referrer" />
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    width: 100vw; height: 100vh;
+                    overflow: hidden; background: #0D1526; position: relative;
+                }
+                #stage {
+                    position: absolute;
+                    width: 768px; height: 768px;
+                    left: calc(50vw - ${pinPixelX}px);
+                    top: calc(50vh - ${pinPixelY}px);
+                }
+                .pin {
+                    position: absolute;
+                    left: ${pinPixelX - 7}px;
+                    top: ${pinPixelY - 7}px;
+                    width: 14px; height: 14px;
+                    border-radius: 50%;
+                    background: #2B7FFF;
+                    border: 2.5px solid #FFFFFF;
+                    box-shadow: 0 0 10px rgba(43,127,255,0.95);
+                    z-index: 20;
+                }
+                .badge {
+                    position: absolute; bottom: 10px; left: 12px; z-index: 30;
+                    background: rgba(13, 21, 38, 0.88);
+                    color: #9EC5FF; padding: 5px 11px;
+                    border-radius: 999px; font: 600 11px sans-serif;
+                    border: 1px solid rgba(158, 197, 255, 0.22);
+                }
+            </style>
+        </head>
+        <body>
+            <div id="stage">
+                $baseImgs
+                $frameDivs
+                <div class="pin"></div>
+            </div>
+            <div id="badge" class="badge">RainViewer Live Radar • Tap for full map</div>
+            <script>
+                var count = $frameCount;
+                var idx = 0;
+                if (count > 0) {
+                    setInterval(function() {
+                        for (var i = 0; i < count; i++) {
+                            var el = document.getElementById('rv-' + i);
+                            if (el) el.style.opacity = (i === idx) ? '0.82' : '0.0';
+                        }
+                        var b = document.getElementById('badge');
+                        if (b) b.innerText = 'RainViewer • Frame ' + (idx + 1) + '/' + count + ' (Tap for full map)';
+                        idx = (idx + 1) % count;
+                    }, 850);
+                }
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    setBackgroundColor(AndroidColor.parseColor("#0D1526"))
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                }
+            },
+            update = { webView ->
+                if (webView.tag != signature) {
+                    webView.tag = signature
+                    webView.loadDataWithBaseURL(
+                        "https://www.rainviewer.com/",
+                        html,
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
+                }
+            }
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onTapOpen)
+        )
+    }
+}
+
+@Composable
+fun GoogleWeatherIcon(
+    condition: String,
+    isDaytime: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val cond = condition.lowercase()
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+
+        fun drawSun(cx: Float, cy: Float, r: Float) {
+            val sunGold = Color(0xFFFFB300)
+            val sunCore = Color(0xFFFFCA28)
+            for (i in 0 until 8) {
+                val angle = Math.toRadians((i * 45).toDouble())
+                val start = Offset(
+                    cx + (r * 1.22f) * cos(angle).toFloat(),
+                    cy + (r * 1.22f) * sin(angle).toFloat()
+                )
+                val end = Offset(
+                    cx + (r * 1.52f) * cos(angle).toFloat(),
+                    cy + (r * 1.52f) * sin(angle).toFloat()
+                )
+                drawLine(sunGold, start, end, strokeWidth = w * 0.065f, cap = StrokeCap.Round)
+            }
+            drawCircle(color = sunCore, radius = r, center = Offset(cx, cy))
+        }
+
+        fun drawMoon(cx: Float, cy: Float, r: Float) {
+            drawCircle(color = Color(0xFFFFE082), radius = r, center = Offset(cx, cy))
+            drawCircle(
+                color = Color(0xFF283593).copy(alpha = 0.35f),
+                radius = r * 0.78f,
+                center = Offset(cx + r * 0.38f, cy - r * 0.28f)
+            )
+        }
+
+        fun drawCloud(baseY: Float, cloudColor: Color) {
+            drawCircle(cloudColor, radius = w * 0.20f, center = Offset(w * 0.33f, baseY - h * 0.11f))
+            drawCircle(cloudColor, radius = w * 0.25f, center = Offset(w * 0.54f, baseY - h * 0.18f))
+            drawCircle(cloudColor, radius = w * 0.17f, center = Offset(w * 0.72f, baseY - h * 0.09f))
+            drawRoundRect(
+                color = cloudColor,
+                topLeft = Offset(w * 0.16f, baseY - h * 0.15f),
+                size = Size(w * 0.72f, h * 0.22f),
+                cornerRadius = CornerRadius(h * 0.11f, h * 0.11f)
+            )
+        }
+
+        when {
+            "thunder" in cond || "t-storm" in cond -> {
+                drawCloud(h * 0.56f, Color(0xFF90A4AE))
+                val bolt = Path().apply {
+                    moveTo(w * 0.54f, h * 0.56f)
+                    lineTo(w * 0.40f, h * 0.77f)
+                    lineTo(w * 0.51f, h * 0.77f)
+                    lineTo(w * 0.45f, h * 0.96f)
+                    lineTo(w * 0.65f, h * 0.71f)
+                    lineTo(w * 0.53f, h * 0.71f)
+                    close()
+                }
+                drawPath(bolt, Color(0xFFFFC107))
+            }
+            "snow" in cond || "flurr" in cond -> {
+                drawCloud(h * 0.58f, Color(0xFFE1F5FE))
+                listOf(0.32f, 0.50f, 0.68f).forEach { x ->
+                    drawCircle(Color(0xFF81D4FA), radius = w * 0.055f, center = Offset(w * x, h * 0.82f))
+                }
+            }
+            "rain" in cond || "shower" in cond || "drizzle" in cond -> {
+                drawCloud(h * 0.56f, Color(0xFFCFD8DC))
+                val dropColor = Color(0xFF29B6F6)
+                listOf(0.33f, 0.51f, 0.69f).forEach { x ->
+                    drawLine(
+                        color = dropColor,
+                        start = Offset(w * x, h * 0.68f),
+                        end = Offset(w * (x - 0.05f), h * 0.87f),
+                        strokeWidth = w * 0.075f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            "fog" in cond || "mist" in cond || "haze" in cond -> {
+                drawCloud(h * 0.52f, Color(0xFFCFD8DC))
+                drawLine(Color(0xFFB0BEC5), Offset(w * 0.20f, h * 0.73f), Offset(w * 0.80f, h * 0.73f), w * 0.065f, StrokeCap.Round)
+                drawLine(Color(0xFFB0BEC5), Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), w * 0.065f, StrokeCap.Round)
+            }
+            "partly" in cond || "mostly clear" in cond || "mostly sunny" in cond -> {
+                if (isDaytime) drawSun(w * 0.34f, h * 0.36f, w * 0.18f) else drawMoon(w * 0.34f, h * 0.34f, w * 0.18f)
+                drawCloud(h * 0.70f, Color(0xFFF5F9FF))
+            }
+            "cloud" in cond || "overcast" in cond -> {
+                drawCloud(h * 0.66f, Color(0xFFE3ECF7))
+            }
+            else -> {
+                if (isDaytime) drawSun(w * 0.50f, h * 0.50f, w * 0.26f) else drawMoon(w * 0.50f, h * 0.50f, w * 0.26f)
+            }
+        }
+    }
+}
+
+private fun pickHeroGradient(condition: String, isDaytime: Boolean): Brush {
+    val c = condition.lowercase()
+    return when {
+        "thunder" in c -> Brush.linearGradient(listOf(Color(0xFF283048), Color(0xFF4B6CB7)))
+        "rain" in c || "shower" in c || "drizzle" in c -> Brush.linearGradient(listOf(Color(0xFF1F4E79), Color(0xFF3A7BD5)))
+        !isDaytime -> Brush.linearGradient(listOf(Color(0xFF141E30), Color(0xFF243B55)))
+        "cloud" in c || "overcast" in c -> Brush.linearGradient(listOf(Color(0xFF396AFC), Color(0xFF2948FF)))
+        else -> Brush.linearGradient(listOf(Color(0xFF1A73E8), Color(0xFF4FC3F7)))
+    }
+}
+
+private fun dewPointComfortLabel(dewF: Double): String = when {
+    dewF < 50 -> "Crisp & dry"
+    dewF < 60 -> "Comfortable"
+    dewF < 65 -> "Slightly humid"
+    else -> "Muggy"
+}
+
+private fun windStrengthLabel(mph: Double): String = when {
+    mph < 1.0 -> "Calm air"
+    mph < 8.0 -> "Light breeze"
+    mph < 18.0 -> "Moderate breeze"
+    else -> "Breezy / windy"
 }
