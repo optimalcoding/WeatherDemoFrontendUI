@@ -728,7 +728,14 @@ private suspend fun buildRadarFrameBitmaps(
                 async {
                     val tx = ((centerTileX + dx) % n + n) % n
                     val ty = (centerTileY + dy).coerceIn(0, n - 1)
-                    val bmp = fetchTileBitmap("https://a.basemaps.cartocdn.com/dark_all/$zoom/$tx/$ty.png")
+                    val bmp = fetchTileBitmap(
+                        "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/$zoom/$ty/$tx"
+                    )?.copy(Bitmap.Config.ARGB_8888, true)?.also { base ->
+                        fetchTileBitmap(
+                            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/$zoom/$ty/$tx"
+                        )?.let { labels -> AndroidCanvas(base).drawBitmap(labels, 0f, 0f, null) }
+                    }
+
                     Triple(dx, dy, bmp)
                 }
             }
